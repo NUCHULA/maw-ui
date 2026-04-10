@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useState, useCallback } from "react";
+import { apiUrl } from "../lib/api";
 
 export interface TeamMember {
   name: string;
@@ -39,12 +40,12 @@ export const COLOR_MAP: Record<string, string> = {
 };
 
 function shortModel(raw: string): string {
-  const m = raw.replace(/\[.*\]$/, ""); // strip [1m] suffix
+  const m = raw.replace(/\[.*\]$/, "");
   if (m.includes("opus")) return "opus";
   if (m.includes("sonnet")) return "sonnet";
   if (m.includes("haiku")) return "haiku";
   if (m === "inherit") return "inherit";
-  return m.split("-").pop() || m; // fallback: last segment
+  return m.split("-").pop() || m;
 }
 
 function timeAgo(ts: number): string {
@@ -60,50 +61,169 @@ function timeAgo(ts: number): string {
 function cwdShort(cwd?: string): string {
   if (!cwd) return "";
   const parts = cwd.split("/");
-  // Show last 2 parts: org/repo
   return parts.slice(-2).join("/");
 }
 
+const STATUS_CYCLE = ["pending", "in_progress", "completed"] as const;
+const STATUS_ICON: Record<string, string> = { completed: "✅", in_progress: "🔄", pending: "⬜" };
+
+const btnBase = "text-[10px] font-mono px-2 py-1 rounded cursor-pointer transition-colors duration-150 select-none";
+const btnPrimary = `${btnBase} text-cyan-400 hover:text-cyan-300`;
+const btnDanger = `${btnBase} text-red-400/60 hover:text-red-400`;
+
+async function apiPost(path: string, body?: any) {
+  return fetch(apiUrl(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+}
+async function apiPatch(path: string, body: any) {
+  return fetch(apiUrl(path), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+async function apiDelete(path: string) {
+  return fetch(apiUrl(path), { method: "DELETE" });
+}
+
+/* ── Create Team Modal ──────────────────────────────────────────── */
+
+function CreateTeamModal({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const [members, setMembers] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    const memberList = members.split(",").map(s => s.trim()).filter(Boolean).map(n => ({ name: n }));
+    const res = await apiPost("/api/teams", { name: name.trim(), description: desc, members: memberList });
+    if (res.ok) onClose();
+    else { alert((await res.json()).error || "Failed"); setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.6)" }} onClick={onClose}>
+      <div className="rounded-2xl p-6 flex flex-col gap-4 w-[400px]" style={{ background: "#1a1a2e", border: "1px solid rgba(255,255,255,0.1)" }} onClick={e => e.stopPropagation()}>
+        <div className="text-sm font-mono text-cyan-400 font-bold">+ Create Team</div>
+        <input className="bg-white/5 border border-white/10 rounded px-3 py-2 text-sm font-mono text-white outline-none focus:border-cyan-400/50"
+          placeholder="Team name" value={name} onChange={e => setName(e.target.value)} autoFocus />
+        <input className="bg-white/5 border border-white/10 rounded px-3 py-2 text-sm font-mono text-white outline-none focus:border-cyan-400/50"
+          placeholder="Description (optional)" value={desc} onChange={e => setDesc(e.target.value)} />
+        <input className="bg-white/5 border border-white/10 rounded px-3 py-2 text-sm font-mono text-white outline-none focus:border-cyan-400/50"
+          placeholder="Members (comma separated: scout,keeper,proof)" value={members} onChange={e => setMembers(e.target.value)} />
+        <div className="flex gap-2 justify-end">
+          <button className={`${btnBase} text-white/40 hover:text-white/60`} onClick={onClose}>Cancel</button>
+          <button className={`${btnBase} bg-cyan-400/15 text-cyan-400 hover:bg-cyan-400/25`} onClick={submit} disabled={busy}>
+            {busy ? "Creating..." : "Create"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Add Task Modal ─────────────────────────────────────────────── */
+
+function AddTaskModal({ teamName, members, onClose }: { teamName: string; members: TeamMember[]; onClose: () => void }) {
+  const [subject, setSubject] = useState("");
+  const [owner, setOwner] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!subject.trim()) return;
+    setBusy(true);
+    const res = await apiPost(`/api/teams/${encodeURIComponent(teamName)}/tasks`, { subject: subject.trim(), owner: owner || null });
+    if (res.ok) onClose();
+    else { alert((await res.json()).error || "Failed"); setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.6)" }} onClick={onClose}>
+      <div className="rounded-2xl p-6 flex flex-col gap-4 w-[400px]" style={{ background: "#1a1a2e", border: "1px solid rgba(255,255,255,0.1)" }} onClick={e => e.stopPropagation()}>
+        <div className="text-sm font-mono text-cyan-400 font-bold">+ Task for {teamName}</div>
+        <input className="bg-white/5 border border-white/10 rounded px-3 py-2 text-sm font-mono text-white outline-none focus:border-cyan-400/50"
+          placeholder="Task subject" value={subject} onChange={e => setSubject(e.target.value)} autoFocus />
+        <select className="bg-white/5 border border-white/10 rounded px-3 py-2 text-sm font-mono text-white outline-none focus:border-cyan-400/50"
+          value={owner} onChange={e => setOwner(e.target.value)}>
+          <option value="">Unassigned</option>
+          {members.map(m => <option key={m.name} value={m.name}>{m.name}</option>)}
+        </select>
+        <div className="text-[10px] text-white/30 font-mono">Assigning auto-dispatches: wake agent + send task</div>
+        <div className="flex gap-2 justify-end">
+          <button className={`${btnBase} text-white/40 hover:text-white/60`} onClick={onClose}>Cancel</button>
+          <button className={`${btnBase} bg-cyan-400/15 text-cyan-400 hover:bg-cyan-400/25`} onClick={submit} disabled={busy}>
+            {busy ? "Adding..." : "Add Task"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Main Panel ─────────────────────────────────────────────────── */
+
 export const TeamPanel = memo(function TeamPanel({ teams: teamsRaw }: { teams?: Team[] }) {
-  // Derive tasks from team data (tasks come embedded in team config)
   const teams = teamsRaw || [];
   const tasks: Record<string, Task[]> = {};
   for (const team of teams) {
     tasks[team.name] = (team as any).tasks || [];
   }
 
+  const [showCreateTeam, setShowCreateTeam] = useState(false);
+  const [addTaskFor, setAddTaskFor] = useState<{ name: string; members: TeamMember[] } | null>(null);
+
+  const cycleTaskStatus = useCallback(async (teamName: string, task: Task) => {
+    const idx = STATUS_CYCLE.indexOf(task.status as any);
+    const next = STATUS_CYCLE[(idx + 1) % STATUS_CYCLE.length];
+    await apiPatch(`/api/teams/${encodeURIComponent(teamName)}/tasks/${encodeURIComponent(task.id)}`, { status: next });
+  }, []);
+
+  const dispatchTask = useCallback(async (teamName: string, taskId: string) => {
+    const res = await apiPost(`/api/teams/${encodeURIComponent(teamName)}/tasks/${encodeURIComponent(taskId)}/dispatch`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || "Dispatch failed");
+    }
+  }, []);
+
+  const deleteTeam = useCallback(async (name: string) => {
+    if (!confirm(`Delete team "${name}"?`)) return;
+    await apiDelete(`/api/teams/${encodeURIComponent(name)}`);
+  }, []);
+
   if (teams.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 p-12" style={{ minHeight: "calc(100vh - 120px)" }}>
         <div className="text-4xl opacity-20">🤖</div>
-        <div className="text-white/30 font-mono text-sm text-center">
-          No active teams
-        </div>
+        <div className="text-white/30 font-mono text-sm text-center">No active teams</div>
         <div className="text-white/15 font-mono text-xs text-center max-w-sm">
-          Use <span className="text-cyan-400/50">TeamCreate</span> in Claude Code to spawn a team, or <span className="text-cyan-400/50">maw team create</span> from CLI
+          Use <span className="text-cyan-400/50">maw team create</span> from CLI or click below
         </div>
+        <button className={`${btnBase} bg-cyan-400/15 text-cyan-400 hover:bg-cyan-400/25 px-4 py-2`}
+          onClick={() => setShowCreateTeam(true)}>
+          + Create Team
+        </button>
+        {showCreateTeam && <CreateTeamModal onClose={() => setShowCreateTeam(false)} />}
       </div>
     );
   }
 
   return (
     <div className="max-w-4xl mx-auto flex flex-col gap-6 p-6 overflow-y-auto" style={{ minHeight: "calc(100vh - 120px)" }}>
-      {/* Summary bar */}
+      {/* Summary bar + Create button */}
       <div className="flex items-center gap-4 px-1">
         <span className="text-xs font-mono text-white/30">
           {teams.filter(t => t.alive !== false).length} active
         </span>
         {teams.some(t => t.alive === false) && (
           <>
-            <span className="text-xs font-mono text-white/20">·</span>
+            <span className="text-xs font-mono text-white/20">&middot;</span>
             <span className="text-xs font-mono text-white/15">{teams.filter(t => t.alive === false).length} stale</span>
           </>
         )}
-        <span className="text-xs font-mono text-white/20">·</span>
+        <span className="text-xs font-mono text-white/20">&middot;</span>
         <span className="text-xs font-mono text-white/30">{teams.reduce((n, t) => n + t.members.length, 0)} agents</span>
+        <button className={`${btnPrimary} ml-auto`} onClick={() => setShowCreateTeam(true)}>+ Team</button>
       </div>
 
-      {/* Sort: alive first, then stale */}
+      {/* Teams */}
       {[...teams].sort((a, b) => (b.alive ? 1 : 0) - (a.alive ? 1 : 0)).map(team => {
         const teamTasks = tasks[team.name] || [];
         const done = teamTasks.filter(t => t.status === "completed").length;
@@ -124,9 +244,7 @@ export const TeamPanel = memo(function TeamPanel({ teams: teamsRaw }: { teams?: 
                 <div className="flex items-center gap-3">
                   <span className={`text-lg font-bold tracking-[3px] uppercase ${stale ? "text-white/30" : "text-cyan-400"}`}>{team.name}</span>
                   {stale && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-md" style={{ background: "rgba(255,255,255,0.04)", color: "#666" }}>
-                      stale
-                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-md" style={{ background: "rgba(255,255,255,0.04)", color: "#666" }}>stale</span>
                   )}
                   {!stale && (
                     <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: "#4ade80", boxShadow: "0 0 6px #4ade80" }} />
@@ -153,6 +271,7 @@ export const TeamPanel = memo(function TeamPanel({ teams: teamsRaw }: { teams?: 
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
+                <button className={btnDanger} onClick={() => deleteTeam(team.name)} title="Delete team">&times;</button>
                 <span className="text-xs text-white/30 font-mono">{team.members.length}</span>
                 <div className="flex -space-x-2">
                   {team.members.slice(0, 5).map(m => {
@@ -220,29 +339,46 @@ export const TeamPanel = memo(function TeamPanel({ teams: teamsRaw }: { teams?: 
             )}
 
             {/* Tasks */}
-            {teamTasks.length > 0 && (
-              <div className="px-6 py-4 flex flex-col gap-2" style={{ borderTop: "1px solid rgba(255,255,255,0.06)", background: "rgba(255,255,255,0.01)" }}>
-                <div className="text-[10px] font-mono text-white/25 uppercase tracking-[2px] mb-1">Tasks</div>
-                {teamTasks.map(t => (
-                  <div key={t.id} className="flex items-center gap-3 text-[12px] font-mono">
-                    <span className="w-4 text-center flex-shrink-0">
-                      {t.status === "completed" ? "✅" : t.status === "in_progress" ? "🔄" : "⬜"}
-                    </span>
-                    <span className={`flex-1 truncate ${t.status === "completed" ? "text-white/25 line-through" : "text-white/60"}`}>
-                      {t.subject}
-                    </span>
-                    {t.owner && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded flex-shrink-0" style={{ background: "rgba(255,255,255,0.04)", color: "#666" }}>
-                        @{t.owner}
-                      </span>
-                    )}
-                  </div>
-                ))}
+            <div className="px-6 py-4 flex flex-col gap-2" style={{ borderTop: "1px solid rgba(255,255,255,0.06)", background: "rgba(255,255,255,0.01)" }}>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono text-white/25 uppercase tracking-[2px]">Tasks</span>
+                <button className={`${btnPrimary} ml-auto`} onClick={() => setAddTaskFor({ name: team.name, members: team.members })}>+ Task</button>
               </div>
-            )}
+              {teamTasks.length === 0 && (
+                <div className="text-[11px] font-mono text-white/15 py-1">No tasks yet</div>
+              )}
+              {teamTasks.map(t => (
+                <div key={t.id} className="flex items-center gap-3 text-[12px] font-mono group">
+                  <button className="w-4 text-center flex-shrink-0 cursor-pointer hover:scale-125 transition-transform"
+                    onClick={() => cycleTaskStatus(team.name, t)}
+                    title={`Click to cycle: ${t.status}`}>
+                    {STATUS_ICON[t.status] || "⬜"}
+                  </button>
+                  <span className={`flex-1 truncate ${t.status === "completed" ? "text-white/25 line-through" : "text-white/60"}`}>
+                    {t.subject}
+                  </span>
+                  {t.owner && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded flex-shrink-0" style={{ background: "rgba(255,255,255,0.04)", color: "#666" }}>
+                      @{t.owner}
+                    </span>
+                  )}
+                  {t.owner && t.status === "pending" && (
+                    <button className={`${btnBase} text-yellow-400/60 hover:text-yellow-400 opacity-0 group-hover:opacity-100`}
+                      onClick={() => dispatchTask(team.name, t.id)}
+                      title="Dispatch: wake agent + send task">
+                      ▶
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         );
       })}
+
+      {/* Modals */}
+      {showCreateTeam && <CreateTeamModal onClose={() => setShowCreateTeam(false)} />}
+      {addTaskFor && <AddTaskModal teamName={addTaskFor.name} members={addTaskFor.members} onClose={() => setAddTaskFor(null)} />}
     </div>
   );
 });
