@@ -165,7 +165,9 @@ export function useThreads(filtered: MawLogEntry[]) {
       map.get(key)!.push(e);
     }
     return [...map.entries()].sort((a, b) => {
-      return b[1][b[1].length - 1].ts.localeCompare(a[1][a[1].length - 1].ts);
+      const bTs = String(b[1][b[1].length - 1].ts);
+      const aTs = String(a[1][a[1].length - 1].ts);
+      return bTs.localeCompare(aTs);
     });
   }, [filtered]);
 }
